@@ -12,81 +12,82 @@ import android.graphics.Rect
 import android.graphics.RectF
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
- * Detector local (sem rede) com YOLOX-Tiny (Apache 2.0), somente a classe "pessoa".
- * A proporção da imagem é preservada (letterbox), para as caixas saírem no tamanho certo.
+ * Detector local (sem rede) com YOLOX (Apache 2.0), somente a classe "pessoa".
  * Deve ser usado por uma única thread.
  */
-class PersonDetector(context: Context) {
+class PersonDetector(context: Context, model: String, private val longSide: Int) {
 
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession = env.createSession(
-        context.assets.open(MODEL_FILE).use { it.readBytes() },
+        context.assets.open(model).use { it.readBytes() },
         OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
     )
-
-    private val size = Yolox.INPUT
-    private val input = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    private val canvas = Canvas(input)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val pixels = IntArray(size * size)
-    private val values = FloatArray(3 * size * size)
-    private val buffer = ByteBuffer.allocateDirect(values.size * 4)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    /** Memória reaproveitada entre análises; refeita só se a tela girar. */
+    private class Buffers(val shape: Yolox.Shape) {
+        val input: Bitmap = Bitmap.createBitmap(shape.width, shape.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(input)
+        val pixels = IntArray(shape.width * shape.height)
+        val values = FloatArray(pixels.size * 3)
+        val buffer: FloatBuffer = ByteBuffer.allocateDirect(values.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    }
+
+    private var buffers: Buffers? = null
 
     /**
      * [width] x [height] é a área útil do bitmap (pode haver preenchimento à direita).
      * Retorna caixas normalizadas (0..1) dessa área.
      */
-    fun detect(bitmap: Bitmap, width: Int, height: Int, mode: Int): List<Detection> {
-        val found = ArrayList<Detection>()
-        Yolox.tiles(width, height, mode).forEachIndexed { index, tile ->
-            prepare(bitmap, tile)
-            OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, size.toLong(), size.toLong())).use { tensor ->
-                session.run(mapOf("images" to tensor)).use { result ->
-                    val out = (result.get(0) as OnnxTensor).floatBuffer
-                    found.addAll(Yolox.decode(out, tile, index, width, height))
-                }
-            }
-        }
-        return Yolox.merge(found).map {
-            val b = it.box
-            it.copy(box = Box(b.left / width, b.top / height, b.right / width, b.bottom / height))
-        }
-    }
+    fun detect(bitmap: Bitmap, width: Int, height: Int): List<Detection> {
+        val shape = Yolox.shape(width, height, longSide)
+        val b = buffers?.takeIf { it.shape == shape }
+            ?: Buffers(shape).also { buffers?.input?.recycle(); buffers = it }
 
-    private fun prepare(source: Bitmap, tile: Yolox.Tile) {
-        val r = Yolox.scale(tile)
-        canvas.drawColor(Color.rgb(114, 114, 114))
-        canvas.drawBitmap(
-            source,
-            Rect(tile.x, tile.y, tile.x + tile.w, tile.y + tile.h),
-            RectF(0f, 0f, tile.w * r, tile.h * r),
+        b.canvas.drawColor(Color.rgb(114, 114, 114))
+        b.canvas.drawBitmap(
+            bitmap,
+            Rect(0, 0, width, height),
+            RectF(0f, 0f, width * shape.scale, height * shape.scale),
             paint
         )
-        input.getPixels(pixels, 0, size, 0, 0, size, size)
-        val n = size * size
+        b.input.getPixels(b.pixels, 0, shape.width, 0, 0, shape.width, shape.height)
+        val n = b.pixels.size
         for (i in 0 until n) {
-            val p = pixels[i]
-            values[i] = (p and 0xFF).toFloat()                 // B
-            values[n + i] = ((p shr 8) and 0xFF).toFloat()     // G
-            values[2 * n + i] = ((p shr 16) and 0xFF).toFloat() // R
+            val p = b.pixels[i]
+            b.values[i] = (p and 0xFF).toFloat()                  // B
+            b.values[n + i] = ((p shr 8) and 0xFF).toFloat()      // G
+            b.values[2 * n + i] = ((p shr 16) and 0xFF).toFloat() // R
         }
-        buffer.clear()
-        buffer.put(values)
-        buffer.rewind()
+        b.buffer.clear()
+        b.buffer.put(b.values)
+        b.buffer.rewind()
+
+        val dims = longArrayOf(1, 3, shape.height.toLong(), shape.width.toLong())
+        OnnxTensor.createTensor(env, b.buffer, dims).use { tensor ->
+            session.run(mapOf("images" to tensor)).use { result ->
+                val out = (result.get(0) as OnnxTensor).floatBuffer
+                return Yolox.decode(out, shape, width, height)
+            }
+        }
     }
 
     fun close() {
         session.close()
-        input.recycle()
+        buffers?.input?.recycle()
     }
 
     companion object {
-        const val MODEL_FILE = "yolox_tiny.onnx"
+        const val FAST_MODEL = "yolox_nano.onnx"
+        const val PRECISE_MODEL = "yolox_tiny.onnx"
 
-        fun isModelAvailable(context: Context): Boolean =
-            context.assets.list("")?.contains(MODEL_FILE) == true
+        fun isModelAvailable(context: Context): Boolean {
+            val assets = context.assets.list("") ?: return false
+            return FAST_MODEL in assets && PRECISE_MODEL in assets
+        }
     }
 }

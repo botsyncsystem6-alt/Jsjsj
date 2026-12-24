@@ -16,9 +16,9 @@
     <string name="btn_grant_overlay">Conceder permissão de overlay</string>
 
     <string name="performance_label">Desempenho</string>
-    <string name="performance_battery">Economia de bateria</string>
-    <string name="performance_balanced">Balanceado</string>
-    <string name="performance_high">Alta responsividade</string>
+    <string name="performance_battery">Mais rápido</string>
+    <string name="performance_balanced">Equilibrado (recomendado)</string>
+    <string name="performance_high">Mais preciso (mais lento)</string>
 
     <string name="notification_channel_name">Detecção em execução</string>
     <string name="notification_title">Vision Overlay ativo</string>

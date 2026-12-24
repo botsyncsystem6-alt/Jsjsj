@@ -11,14 +11,14 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 /**
- * Desenha as caixas na taxa da tela (60/90/120 Hz), não na taxa do modelo:
- * entre uma detecção e outra a caixa desliza até o alvo e prevê o movimento.
- * Só os cantos são desenhados (finos) para não atrapalhar a própria captura.
+ * Desenha as caixas. As posições chegam a cada frame capturado; aqui só há um
+ * pequeno deslize para não tremer. Só os cantos são desenhados (finos).
  */
 class OverlayView(context: Context) : View(context) {
 
-    private class Shown(var target: Tracker.Track, var box: Box) {
-        var alpha = 0f
+    private class Shown(var goal: Box) {
+        var box = goal
+        var alpha = 0.4f
         var gone = false
     }
 
@@ -43,18 +43,30 @@ class OverlayView(context: Context) : View(context) {
         this.screenWidth = screenWidth
         this.screenHeight = screenHeight
         val ids = HashSet<Int>()
+        var changed = false
         for (t in tracks) {
             ids.add(t.id)
             val s = shown[t.id]
             if (s == null) {
-                shown[t.id] = Shown(t, t.box)
+                shown[t.id] = Shown(t.box)
+                changed = true
             } else {
-                s.target = t
-                s.gone = false
+                // Ignora diferenças menores que um pixel ou dois.
+                val moved = abs(s.goal.left - t.box.left) + abs(s.goal.top - t.box.top) +
+                    abs(s.goal.right - t.box.right) + abs(s.goal.bottom - t.box.bottom) > 0.002f
+                if (moved || s.gone) {
+                    changed = true
+                    s.goal = t.box
+                    s.gone = false
+                }
             }
         }
-        for ((id, s) in shown) if (id !in ids) s.gone = true
-        start()
+        for ((id, s) in shown) if (id !in ids && !s.gone) {
+            s.gone = true
+            changed = true
+        }
+        // Redesenhar sem mudança geraria frames novos na captura, sem parar.
+        if (changed) start()
     }
 
     fun clear() {
@@ -67,7 +79,7 @@ class OverlayView(context: Context) : View(context) {
     private fun start() {
         if (animating) return
         animating = true
-        lastFrame = SystemClock.uptimeMillis()
+        lastFrame = SystemClock.uptimeMillis() - 8L
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
@@ -75,32 +87,25 @@ class OverlayView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         val dt = (now - lastFrame).coerceIn(1L, 64L).toFloat()
         lastFrame = now
-        val move = 1f - exp(-dt / 45f)
-        val fade = 1f - exp(-dt / 35f)
+        val move = 1f - exp(-dt / 20f)
+        val fade = 1f - exp(-dt / 30f)
         var busy = false
 
         val iterator = shown.values.iterator()
         while (iterator.hasNext()) {
             val s = iterator.next()
-            val t = s.target
-            val age = now - t.seenAt
-            // Compensa o atraso da inferência, sem extrapolar demais.
-            val lead = age.coerceIn(0L, 200L).toFloat()
-            val goal = t.box.shifted(t.vx * lead, t.vy * lead)
-            val goalAlpha = if (s.gone) 0f else 1f
-            val remaining = abs(goal.cx - s.box.cx) + abs(goal.cy - s.box.cy) +
-                abs(goal.height - s.box.height)
-
-            s.box = s.box.lerp(goal, move)
-            s.alpha += (goalAlpha - s.alpha) * fade
-
-            if (s.gone && s.alpha < 0.05f) {
-                iterator.remove()
+            val remaining = abs(s.goal.cx - s.box.cx) + abs(s.goal.cy - s.box.cy) +
+                abs(s.goal.height - s.box.height)
+            if (remaining > 0.001f) {
+                s.box = s.box.lerp(s.goal, move)
                 busy = true
-                continue
+            } else {
+                s.box = s.goal
             }
-            val moving = (t.vx != 0f || t.vy != 0f) && age < 200L
-            if (moving || remaining > 0.001f || abs(goalAlpha - s.alpha) > 0.02f) busy = true
+            val goalAlpha = if (s.gone) 0f else 1f
+            s.alpha += (goalAlpha - s.alpha) * fade
+            if (abs(goalAlpha - s.alpha) > 0.05f) busy = true else s.alpha = goalAlpha
+            if (s.gone && s.alpha == 0f) iterator.remove()
         }
 
         invalidate()

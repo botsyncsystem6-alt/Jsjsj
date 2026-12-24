@@ -30,7 +30,6 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.visionoverlay.MainActivity
 import com.visionoverlay.R
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Serviço em primeiro plano responsável por todo o ciclo de vida sensível:
@@ -43,22 +42,36 @@ class DetectionService : Service() {
     /** Tudo o que pertence a uma sessão de captura. */
     private inner class Session(val projection: MediaProjection) {
         @Volatile var running = true
-        val captureThread = HandlerThread("CaptureThread").apply { start() }
-        val captureHandler = Handler(captureThread.looper)
+        /** Recebe os frames e segue o movimento: nunca espera pela IA. */
+        val motionThread = HandlerThread("MotionThread").apply { start() }
+        val motionHandler = Handler(motionThread.looper)
+        /** Só roda a IA. */
         val detectThread = HandlerThread("DetectionThread").apply { start() }
         val detectHandler = Handler(detectThread.looper)
-        /** Frame mais novo ainda não analisado. */
-        val pending = AtomicReference<Image?>(null)
+        @Volatile var detector: PersonDetector? = null
+
+        // Os campos abaixo pertencem à thread de movimento.
         var reader: ImageReader? = null
         var display: VirtualDisplay? = null
-        var detector: PersonDetector? = null
         val tracker = Tracker()
-        var bitmap: Bitmap? = null
+        var ready = false
+        var busy = false
+        /** Frame mais novo ainda não analisado / frame que está na IA. */
+        var latest: Bitmap? = null
+        var work: Bitmap? = null
+        var fresh = false
         var frameWidth = 0
         var frameHeight = 0
-        var frameTime = 0L
+        var gray: GrayFrame? = null
+        var workGray: GrayFrame? = null
+        /** Soma do movimento da tela, para corrigir o atraso da IA. */
+        var panX = 0f
+        var panY = 0f
+        var workPanX = 0f
+        var workPanY = 0f
         var screenWidth = 0
         var screenHeight = 0
+        var lastReport = 0L
     }
 
     private var session: Session? = null
@@ -90,7 +103,7 @@ class DetectionService : Service() {
     private fun handleStart(intent: Intent) {
         if (session != null) return
         // Precisa vir antes de qualquer saída, senão o Android derruba o app.
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_text)))
 
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Int.MIN_VALUE)
         val resultData = intent.getParcelableExtraCompat(EXTRA_RESULT_DATA)
@@ -128,8 +141,16 @@ class DetectionService : Service() {
 
         s.detectHandler.post {
             try {
-                s.detector = PersonDetector(this)
-                detectLoop(s)
+                s.detector = if (performanceMode == PERFORMANCE_HIGH) {
+                    PersonDetector(this, PersonDetector.PRECISE_MODEL, 640)
+                } else {
+                    val size = if (performanceMode == PERFORMANCE_BATTERY_SAVER) 512 else 640
+                    PersonDetector(this, PersonDetector.FAST_MODEL, size)
+                }
+                s.motionHandler.post {
+                    s.ready = true
+                    dispatch(s)
+                }
             } catch (e: Throwable) {
                 Log.e(TAG, "Falha ao carregar o modelo", e)
                 mainHandler.post { fail("Falha ao carregar o modelo de IA.") }
@@ -173,25 +194,20 @@ class DetectionService : Service() {
 
     /** Mesma proporção da tela, com o lado maior limitado. */
     private fun captureSize(width: Int, height: Int): Pair<Int, Int> {
-        val limit = when (performanceMode) {
-            PERFORMANCE_BATTERY_SAVER -> 640f
-            PERFORMANCE_HIGH -> 1280f
-            else -> 960f
-        }
-        val scale = minOf(1f, limit / maxOf(width, height))
+        val scale = minOf(1f, 960f / maxOf(width, height))
         return (width * scale).toInt() to (height * scale).toInt()
     }
 
     private fun newReader(s: Session, width: Int, height: Int): ImageReader {
-        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
         reader.setOnImageAvailableListener({ r ->
+            if (!s.running) return@setOnImageAvailableListener
             try {
-                val image = r.acquireLatestImage()
-                if (image != null) s.pending.getAndSet(image)?.close()
-            } catch (e: IllegalStateException) {
+                r.acquireLatestImage()?.use { onFrame(s, it) }
+            } catch (e: Exception) {
                 Log.w(TAG, "Frame descartado: ${e.message}")
             }
-        }, s.captureHandler)
+        }, s.motionHandler)
         return reader
     }
 
@@ -210,7 +226,7 @@ class DetectionService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,
             null,
-            s.captureHandler
+            s.motionHandler
         )
     }
 
@@ -220,8 +236,7 @@ class DetectionService : Service() {
         val metrics = realMetrics()
         val width = metrics.widthPixels
         val height = metrics.heightPixels
-        overlayView?.clear()
-        s.detectHandler.post {
+        s.motionHandler.post {
             if (!s.running || (width == s.screenWidth && height == s.screenHeight)) return@post
             s.screenWidth = width
             s.screenHeight = height
@@ -232,13 +247,13 @@ class DetectionService : Service() {
             s.display?.resize(w, h, metrics.densityDpi)
             s.display?.surface = reader.surface
             old?.setOnImageAvailableListener(null, null)
-            // Fecha o leitor antigo só depois de o callback dele terminar.
-            s.captureHandler.post {
-                s.pending.getAndSet(null)?.close()
-                old?.close()
-            }
-            s.bitmap = null
+            old?.close()
+            s.latest = null
+            s.work = null
+            s.fresh = false
+            s.gray = null
             s.tracker.reset()
+            mainHandler.post { overlayView?.clear() }
         }
     }
 
@@ -246,68 +261,139 @@ class DetectionService : Service() {
         s.running = false
         s.display?.release()
         s.projection.stop()
-        s.captureHandler.post { s.reader?.setOnImageAvailableListener(null, null) }
-        s.captureThread.quitSafely()
-        // Libera o modelo e o leitor na própria thread que os usa.
-        s.detectHandler.post {
-            s.captureThread.join()
-            s.pending.getAndSet(null)?.close()
+        // Libera cada recurso na própria thread que o usa.
+        s.motionHandler.post {
+            s.reader?.setOnImageAvailableListener(null, null)
             s.reader?.close()
+            s.motionThread.quitSafely()
+        }
+        s.detectHandler.post {
             s.detector?.close()
             s.detectThread.quitSafely()
         }
     }
 
-    private fun minFrameIntervalMs(): Long = when (performanceMode) {
-        PERFORMANCE_BATTERY_SAVER -> 300L
-        PERFORMANCE_HIGH -> 0L
-        else -> 60L
-    }
+    // ---------------------------------------------------------------------
+    // Movimento (todo frame) e IA (quando está livre)
+    // ---------------------------------------------------------------------
 
-    private fun detectLoop(s: Session) {
-        if (!s.running) return
-        val started = SystemClock.uptimeMillis()
-        var delay = 8L
-        try {
-            val image = s.pending.getAndSet(null)
-            if (image != null) {
-                image.use { copyFrame(s, it) }
-                s.frameTime = started
-            }
-            val bitmap = s.bitmap
-            val detector = s.detector
-            // Tela parada: só repete a análise se houver algo a confirmar ou remover.
-            val again = image == null && s.tracker.needsAnotherPass()
-            if (bitmap != null && detector != null && (image != null || again)) {
-                val found = detector.detect(bitmap, s.frameWidth, s.frameHeight, performanceMode)
-                val time = if (image != null) s.frameTime else started
-                val tracks = s.tracker.update(found, time)
-                val width = s.screenWidth
-                val height = s.screenHeight
-                mainHandler.post {
-                    if (session === s) overlayView?.render(tracks, width, height)
-                }
-                delay = (minFrameIntervalMs() - (SystemClock.uptimeMillis() - started)).coerceAtLeast(1L)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao processar frame", e)
-            delay = 200L
-        }
-        s.detectHandler.postDelayed({ detectLoop(s) }, delay)
-    }
-
-    private fun copyFrame(s: Session, image: Image) {
+    private fun onFrame(s: Session, image: Image) {
         val plane = image.planes[0]
         val paddedWidth = plane.rowStride / plane.pixelStride
-        var bitmap = s.bitmap
+        var bitmap = s.latest
         if (bitmap == null || bitmap.width != paddedWidth || bitmap.height != image.height) {
             bitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-            s.bitmap = bitmap
+            s.latest = bitmap
         }
         plane.buffer.rewind()
         bitmap.copyPixelsFromBuffer(plane.buffer)
         s.frameWidth = image.width
         s.frameHeight = image.height
+        s.fresh = true
+
+        val gray = toGray(image)
+        val previous = s.gray
+        s.gray = gray
+        if (previous != null && previous.width == gray.width && previous.height == gray.height) {
+            val pan = Motion.global(previous, gray)
+            s.panX += pan.dx
+            s.panY += pan.dy
+            s.tracker.follow(previous, gray, pan)
+            publish(s)
+        }
+        dispatch(s)
+    }
+
+    /** Reduz para ~320 px no lado maior, usando o canal verde. */
+    private fun toGray(image: Image): GrayFrame {
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val step = maxOf(1, maxOf(image.width, image.height) / 320)
+        val gray = GrayFrame(image.width / step, image.height / step)
+        var i = 0
+        for (y in 0 until gray.height) {
+            var offset = y * step * plane.rowStride + 1
+            for (x in 0 until gray.width) {
+                gray.data[i++] = buffer.get(offset)
+                offset += step * plane.pixelStride
+            }
+        }
+        return gray
+    }
+
+    private fun dispatch(s: Session) {
+        val detector = s.detector
+        if (!s.running || !s.ready || s.busy || detector == null) return
+        if (s.fresh) {
+            val free = s.work
+            s.work = s.latest
+            s.latest = free
+            s.fresh = false
+            s.workGray = s.gray
+            s.workPanX = s.panX
+            s.workPanY = s.panY
+        } else if (!s.tracker.needsAnotherPass()) {
+            return
+        }
+        val bitmap = s.work ?: return
+        val gray = s.workGray ?: return
+        val width = s.frameWidth
+        val height = s.frameHeight
+        s.busy = true
+        s.detectHandler.post {
+            val started = SystemClock.uptimeMillis()
+            val found = try {
+                if (s.running) detector.detect(bitmap, width, height) else null
+            } catch (e: Exception) {
+                Log.e(TAG, "Erro na análise", e)
+                null
+            }
+            val took = SystemClock.uptimeMillis() - started
+            s.motionHandler.post {
+                s.busy = false
+                if (found != null) {
+                    onDetections(s, found, gray)
+                    report(s, took)
+                    dispatch(s)
+                }
+            }
+        }
+    }
+
+    /** A IA respondeu sobre um frame antigo: traz as caixas para o frame atual. */
+    private fun onDetections(s: Session, found: List<Detection>, then: GrayFrame) {
+        val now = s.gray ?: return
+        if (now.width != then.width || now.height != then.height) return
+        val pan = Motion.Shift(s.panX - s.workPanX, s.panY - s.workPanY, true)
+        val moved = if (now === then) found else found.map {
+            val m = Motion.box(then, now, it.box, pan, 12)
+            val use = if (m.ok) m else pan
+            it.copy(box = it.box.shifted(use.dx / now.width, use.dy / now.height))
+        }
+        s.tracker.update(moved)
+        publish(s)
+    }
+
+    private fun publish(s: Session) {
+        val tracks = s.tracker.visible
+        val width = s.screenWidth
+        val height = s.screenHeight
+        mainHandler.post {
+            if (session === s) overlayView?.render(tracks, width, height)
+        }
+    }
+
+    /** Mostra na notificação quanto a IA está demorando neste aparelho. */
+    private fun report(s: Session, millis: Long) {
+        val now = SystemClock.uptimeMillis()
+        if (now - s.lastReport < 2000L) return
+        s.lastReport = now
+        mainHandler.post {
+            if (session === s) {
+                getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, buildNotification("IA: $millis ms por análise"))
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -386,7 +472,7 @@ class DetectionService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(text: String): Notification {
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
@@ -396,7 +482,8 @@ class DetectionService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .setContentIntent(contentIntent)

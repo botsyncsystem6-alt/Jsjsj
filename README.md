@@ -27,16 +27,21 @@ pessoas. Você é responsável pelo uso que fizer dele.
 
 ## Como funciona
 
-`MediaProjection` → `PersonDetector` (YOLOX-Tiny em ONNX Runtime, 100% no aparelho)
-→ `Tracker` (confirmação, suavização, previsão) → `OverlayView` (desenho na taxa da tela).
+Duas linhas de execução independentes:
+
+- **Movimento** (todo frame): compara blocos entre frames e move as caixas junto
+  com a pessoa e com a tela.
+- **IA** (quando está livre): YOLOX em ONNX Runtime, 100% no aparelho; o
+  resultado é trazido para o frame atual antes de desenhar.
+
+A notificação mostra quantos ms a IA leva no seu aparelho.
 
 - **Acessibilidade** (opcional, recomendada): usada só para hospedar a janela das
   caixas. Não lê conteúdo nem faz toques. Sem ela, usa a permissão de overlay.
-- **Telas alongadas** são analisadas em dois blocos para achar pessoas pequenas.
-- **Desempenho:** economia (1 bloco, ~3 análises/s no máximo), balanceado
-  (2 blocos) e alta responsividade (2 blocos + tela inteira).
-- **Limitações:** pode confundir macacos, bonecos, estátuas e fotos com pessoas;
-  pessoas muito pequenas ou quase todas encobertas podem passar.
+- **Desempenho:** mais rápido (YOLOX-Nano 512), equilibrado (Nano 640) e mais
+  preciso (Tiny 640).
+- **Limitações:** pode confundir macacos, bonecos, estátuas, objetos verticais e
+  fotos com pessoas; pessoas muito pequenas ou encobertas podem passar.
 
 Em APK instalado por fora da loja, o Android 13+ pode bloquear a acessibilidade.
 Libere em Configurações → Apps → Vision Overlay → menu ⋮ → Permitir configurações restritas.
@@ -54,8 +59,8 @@ Libere em Configurações → Apps → Vision Overlay → menu ⋮ → Permitir 
 
 1. Abra a pasta do projeto no Android Studio (Hedgehog ou mais recente).
 2. Deixe o Android Studio sincronizar/gerar o wrapper do Gradle.
-3. Baixe `yolox_tiny.onnx` do release 0.1.1rc0 do YOLOX no GitHub e coloque
-   em `app/src/main/assets/`.
+3. Baixe `yolox_nano.onnx` e `yolox_tiny.onnx` do release 0.1.1rc0 do YOLOX,
+   passe cada um por `tools/dynamic_model.py` e salve em `app/src/main/assets/`.
 4. Rode o app em um dispositivo físico (API 29+). Emuladores sem suporte a
    GPU/câmera adequado podem ter desempenho ruim na captura.
 

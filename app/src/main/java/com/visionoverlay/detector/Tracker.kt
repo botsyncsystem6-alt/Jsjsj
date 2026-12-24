@@ -4,12 +4,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Acompanha cada pessoa entre os frames.
- *
- * - Uma caixa nova só nasce com confiança alta (ou é confirmada no 2º frame).
- * - Uma caixa existente se mantém com confiança menor (não pisca).
- * - Suavização adaptativa: parada = firme; em movimento = segue sem atraso.
- * - Some rápido quando a pessoa sai da tela (tempo, não número de frames).
+ * Guarda as pessoas marcadas. [follow] move as caixas a cada frame (barato);
+ * [update] corrige com o resultado da IA (mais lento).
+ * Deve ser usado por uma única thread.
  */
 class Tracker {
 
@@ -17,90 +14,88 @@ class Tracker {
         val id: Int,
         val box: Box,
         val score: Float,
-        /** Velocidade do centro, em fração da tela por milissegundo. */
-        val vx: Float,
-        val vy: Float,
-        /** Instante (uptime, ms) do frame em que foi vista pela última vez. */
-        val seenAt: Long,
         val confirmed: Boolean,
-        val misses: Int
+        /** Análises seguidas sem encontrar a pessoa. */
+        val misses: Int = 0,
+        /** O conteúdo da caixa mudou de repente (corte de cena, pessoa sumiu). */
+        val suspect: Boolean = false
     )
 
     private var tracks = ArrayList<Track>()
     private var nextId = 0
 
-    fun update(detections: List<Detection>, now: Long): List<Track> {
-        class Pair(val t: Int, val d: Int, val quality: Float)
+    val visible: List<Track> get() = tracks.filter { it.confirmed }
 
-        val pairs = ArrayList<Pair>()
-        for (t in tracks.indices) {
-            val track = tracks[t]
-            val dt = (now - track.seenAt).coerceIn(0L, 250L)
-            val predicted = track.box.shifted(track.vx * dt, track.vy * dt)
-            for (d in detections.indices) {
-                val box = detections[d].box
-                val iou = predicted.iou(box)
-                val distance = hypot(predicted.cx - box.cx, predicted.cy - box.cy)
-                val similar = box.height < predicted.height * 1.6f && predicted.height < box.height * 1.6f
-                val near = similar && distance < predicted.width * 0.8f
-                if (iou > 0.25f || near) pairs.add(Pair(t, d, iou + if (near) 0.1f else 0f))
-            }
+    fun follow(prev: GrayFrame, cur: GrayFrame, screen: Motion.Shift) {
+        val next = ArrayList<Track>()
+        for (t in tracks) {
+            val m = Motion.box(prev, cur, t.box, screen, 8)
+            val use = if (m.ok) m else screen
+            val box = t.box.shifted(use.dx / cur.width, use.dy / cur.height)
+            if (box.cx !in 0f..1f || box.cy !in 0f..1f) continue
+            next.add(t.copy(box = box, suspect = t.suspect || !m.ok))
         }
-        pairs.sortByDescending { it.quality }
+        tracks = next
+    }
 
-        val match = HashMap<Int, Int>()
+    /** [detections] já na posição do frame atual. */
+    fun update(detections: List<Detection>) {
+        class Match(val t: Int, val d: Int, val quality: Float)
+
+        val matches = ArrayList<Match>()
+        for (t in tracks.indices) for (d in detections.indices) {
+            val a = tracks[t].box
+            val b = detections[d].box
+            val iou = a.iou(b)
+            val similar = b.height < a.height * 1.6f && a.height < b.height * 1.6f
+            val near = similar && hypot(a.cx - b.cx, a.cy - b.cy) < a.width * 0.8f
+            if (iou > 0.25f || near) matches.add(Match(t, d, iou + if (near) 0.1f else 0f))
+        }
+        matches.sortByDescending { it.quality }
+
+        val chosen = HashMap<Int, Int>()
         val used = HashSet<Int>()
-        for (p in pairs) {
-            if (p.t !in match && p.d !in used) {
-                match[p.t] = p.d
-                used.add(p.d)
+        for (m in matches) {
+            if (m.t !in chosen && m.d !in used) {
+                chosen[m.t] = m.d
+                used.add(m.d)
             }
         }
 
         val next = ArrayList<Track>()
         for (t in tracks.indices) {
             val old = tracks[t]
-            val d = match[t]
+            val d = chosen[t]
             if (d != null) {
-                next.add(follow(old, detections[d], now))
-            } else {
-                val missed = old.copy(misses = old.misses + 1)
-                val age = now - old.seenAt
-                val alive = old.confirmed && !(missed.misses >= 2 && age >= 200L) && age < 600L
-                if (alive) next.add(missed)
+                val det = detections[d]
+                val size = maxOf(old.box.height, 0.01f)
+                val diff = maxOf(
+                    hypot(det.box.cx - old.box.cx, det.box.cy - old.box.cy),
+                    abs(det.box.height - old.box.height)
+                ) / size
+                // Parada = firme; diferente = vai direto para o lugar certo.
+                val box = old.box.lerp(det.box, (0.5f + 5f * diff).coerceAtMost(1f))
+                next.add(Track(old.id, box, det.score, confirmed = true))
+            } else if (old.confirmed && !old.suspect && old.misses < 1) {
+                next.add(old.copy(misses = old.misses + 1))
             }
         }
         for (d in detections.indices) {
             val det = detections[d]
             if (d in used || det.score < NEW_SCORE) continue
-            // Não cria segunda caixa sobre alguém que já está marcado.
             if (next.any { it.box.iou(det.box) > 0.5f }) continue
-            next.add(Track(nextId++, det.box, det.score, 0f, 0f, now, det.score >= SURE_SCORE, 0))
+            next.add(Track(nextId++, det.box, det.score, confirmed = det.score >= SURE_SCORE))
         }
         tracks = next
-        return next.filter { it.confirmed }
     }
 
-    private fun follow(old: Track, det: Detection, now: Long): Track {
-        val dt = (now - old.seenAt).coerceAtLeast(1L)
-        val motion = hypot(det.box.cx - old.box.cx, det.box.cy - old.box.cy) /
-            maxOf(old.box.height, 0.01f)
-        val resize = abs(det.box.height - old.box.height) / maxOf(old.box.height, 0.01f)
-        val alpha = (0.45f + 6f * maxOf(motion, resize)).coerceAtMost(1f)
-        val box = old.box.lerp(det.box, alpha)
-        val still = motion < 0.015f || dt > 500L
-        val vx = if (still) 0f else 0.5f * old.vx + 0.5f * (box.cx - old.box.cx) / dt
-        val vy = if (still) 0f else 0.5f * old.vy + 0.5f * (box.cy - old.box.cy) / dt
-        return Track(old.id, box, det.score, vx, vy, now, true, 0)
-    }
-
-    /** Há algo pendente: vale rodar o modelo de novo mesmo com a tela parada. */
+    /** Há algo pendente: vale rodar a IA de novo mesmo com a tela parada. */
     fun needsAnotherPass(): Boolean = tracks.any { !it.confirmed || it.misses > 0 }
 
     fun reset() = tracks.clear()
 
     companion object {
-        const val NEW_SCORE = 0.45f
-        const val SURE_SCORE = 0.65f
+        const val NEW_SCORE = 0.5f
+        const val SURE_SCORE = 0.6f
     }
 }

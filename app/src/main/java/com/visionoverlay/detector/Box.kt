@@ -32,11 +32,6 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
 }
 
 data class Detection(
-    /** Caixa em coordenadas do frame capturado (pixels ou 0..1, conforme a etapa). */
     val box: Box,
-    val score: Float,
-    /** Bloco de origem. */
-    val tile: Int = 0,
-    /** true se a caixa encosta numa borda interna do bloco (pessoa cortada). */
-    val cut: Boolean = false
+    val score: Float
 )

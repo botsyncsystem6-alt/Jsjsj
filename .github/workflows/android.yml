@@ -25,14 +25,25 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      # Modelo YOLOX-Tiny (Apache 2.0), baixado do release oficial no build.
-      - name: Baixar modelo de IA
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Modelos YOLOX (Apache 2.0), baixados do release oficial no build.
+      - name: Baixar e preparar os modelos de IA
         run: |
           set -e
+          pip install onnx
           mkdir -p app/src/main/assets
-          curl -L --fail -o app/src/main/assets/yolox_tiny.onnx \
-            https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
-          echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  app/src/main/assets/yolox_tiny.onnx" | sha256sum -c
+          base=https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0
+          curl -L --fail -o yolox_nano.onnx $base/yolox_nano.onnx
+          curl -L --fail -o yolox_tiny.onnx $base/yolox_tiny.onnx
+          echo "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d  yolox_nano.onnx" | sha256sum -c
+          echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  yolox_tiny.onnx" | sha256sum -c
+          for m in yolox_nano yolox_tiny; do
+            python tools/dynamic_model.py $m.onnx app/src/main/assets/$m.onnx
+          done
 
       # Mesma assinatura entre builds, para instalar por cima da versão anterior.
       - name: Guardar chave de debug
@@ -50,11 +61,11 @@ jobs:
             -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Compilar APK de debug
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Compilar APK
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Renomear APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk VisionOverlay.apk
+        run: cp app/build/outputs/apk/release/app-release.apk VisionOverlay.apk
 
       # O download sempre sai como VisionOverlay.zip
       - name: Publicar APK como artifact
