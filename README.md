@@ -31,15 +31,19 @@ Duas linhas de execução independentes:
 
 - **Movimento** (todo frame): compara blocos entre frames e move as caixas junto
   com a pessoa e com a tela.
-- **IA** (quando está livre): YOLOX em ONNX Runtime, 100% no aparelho; o
-  resultado é trazido para o frame atual antes de desenhar.
+- **IA** (quando está livre): YOLOX em ONNX Runtime, 100% no aparelho. Passadas
+  rápidas (entrada menor) são intercaladas com passadas completas, que acham as
+  pessoas pequenas. O resultado é comparado com onde as caixas estavam no frame
+  analisado e só então trazido para o presente.
+- **Overlay:** uma cor e um número por pessoa, com uma linha do pé da tela até a
+  caixa.
 
 A notificação mostra quantos ms a IA leva no seu aparelho.
 
 - **Acessibilidade** (opcional, recomendada): usada só para hospedar a janela das
   caixas. Não lê conteúdo nem faz toques. Sem ela, usa a permissão de overlay.
-- **Desempenho:** mais rápido (YOLOX-Nano 512), equilibrado (Nano 640) e mais
-  preciso (Tiny 640).
+- **Desempenho (entrada rápida/completa):** mais rápido (Nano 352/512),
+  equilibrado (Nano 416/640) e mais preciso (Tiny 512/640).
 - **Limitações:** pode confundir macacos, bonecos, estátuas, objetos verticais e
   fotos com pessoas; pessoas muito pequenas ou encobertas podem passar.
 

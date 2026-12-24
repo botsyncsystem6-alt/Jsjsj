@@ -64,7 +64,11 @@ class DetectionService : Service() {
         var frameHeight = 0
         var gray: GrayFrame? = null
         var workGray: GrayFrame? = null
-        /** Soma do movimento da tela, para corrigir o atraso da IA. */
+        /** Onde as caixas estavam no frame que está na IA. */
+        var workBoxes: Map<Int, Box> = emptyMap()
+        var workSide = 0
+        var plan = ScanPlan(416, 640, 3)
+        /** Soma do movimento da tela, para levar ao presente o que a IA achou. */
         var panX = 0f
         var panY = 0f
         var workPanX = 0f
@@ -133,6 +137,11 @@ class DetectionService : Service() {
         }, mainHandler)
 
         val s = Session(projection)
+        s.plan = when (performanceMode) {
+            PERFORMANCE_HIGH -> ScanPlan(512, 640, 2)
+            PERFORMANCE_BATTERY_SAVER -> ScanPlan(352, 512, 4)
+            else -> ScanPlan(416, 640, 3)
+        }
         session = s
         addOverlay()
         startCapture(s)
@@ -141,12 +150,16 @@ class DetectionService : Service() {
 
         s.detectHandler.post {
             try {
-                s.detector = if (performanceMode == PERFORMANCE_HIGH) {
-                    PersonDetector(this, PersonDetector.PRECISE_MODEL, 640)
+                val model = if (performanceMode == PERFORMANCE_HIGH) {
+                    PersonDetector.PRECISE_MODEL
                 } else {
-                    val size = if (performanceMode == PERFORMANCE_BATTERY_SAVER) 512 else 640
-                    PersonDetector(this, PersonDetector.FAST_MODEL, size)
+                    PersonDetector.FAST_MODEL
                 }
+                val detector = PersonDetector(this, model)
+                val metrics = realMetrics()
+                val (w, h) = captureSize(metrics.widthPixels, metrics.heightPixels)
+                detector.warmUp(w, h, s.plan.fast, s.plan.full)
+                s.detector = detector
                 s.motionHandler.post {
                     s.ready = true
                     dispatch(s)
@@ -253,6 +266,7 @@ class DetectionService : Service() {
             s.fresh = false
             s.gray = null
             s.tracker.reset()
+            s.plan.reset()
             mainHandler.post { overlayView?.clear() }
         }
     }
@@ -324,7 +338,10 @@ class DetectionService : Service() {
     private fun dispatch(s: Session) {
         val detector = s.detector
         if (!s.running || !s.ready || s.busy || detector == null) return
-        if (s.fresh) {
+        val newFrame = s.fresh
+        if (!newFrame && (s.work == null || s.workGray == null)) return
+        val side = s.plan.next(newFrame, s.tracker.needsAnotherPass()) ?: return
+        if (newFrame) {
             val free = s.work
             s.work = s.latest
             s.latest = free
@@ -332,9 +349,10 @@ class DetectionService : Service() {
             s.workGray = s.gray
             s.workPanX = s.panX
             s.workPanY = s.panY
-        } else if (!s.tracker.needsAnotherPass()) {
-            return
         }
+        // Mesmo instante do frame analisado (sem frame novo, nada se mexeu desde então).
+        s.workBoxes = s.tracker.snapshot()
+        s.workSide = side
         val bitmap = s.work ?: return
         val gray = s.workGray ?: return
         val width = s.frameWidth
@@ -343,7 +361,7 @@ class DetectionService : Service() {
         s.detectHandler.post {
             val started = SystemClock.uptimeMillis()
             val found = try {
-                if (s.running) detector.detect(bitmap, width, height) else null
+                if (s.running) detector.detect(bitmap, width, height, side) else null
             } catch (e: Exception) {
                 Log.e(TAG, "Erro na análise", e)
                 null
@@ -353,24 +371,32 @@ class DetectionService : Service() {
                 s.busy = false
                 if (found != null) {
                     onDetections(s, found, gray)
-                    report(s, took)
+                    report(s, took, side)
                     dispatch(s)
                 }
             }
         }
     }
 
-    /** A IA respondeu sobre um frame antigo: traz as caixas para o frame atual. */
+    /** A IA respondeu sobre um frame antigo: traz o resultado para o frame atual. */
     private fun onDetections(s: Session, found: List<Detection>, then: GrayFrame) {
         val now = s.gray ?: return
         if (now.width != then.width || now.height != then.height) return
         val pan = Motion.Shift(s.panX - s.workPanX, s.panY - s.workPanY, true)
-        val moved = if (now === then) found else found.map {
-            val m = Motion.box(then, now, it.box, pan, 12)
-            val use = if (m.ok) m else pan
-            it.copy(box = it.box.shifted(use.dx / now.width, use.dy / now.height))
-        }
-        s.tracker.update(moved)
+        s.tracker.update(
+            found,
+            then = s.workBoxes,
+            advance = { box ->
+                if (now === then) {
+                    box
+                } else {
+                    val m = Motion.box(then, now, box, pan, 24)
+                    val use = if (m.ok) m else pan
+                    box.shifted(use.dx / now.width, use.dy / now.height)
+                }
+            },
+            detectable = { s.plan.detectable(it, s.workSide, s.frameWidth, s.frameHeight) }
+        )
         publish(s)
     }
 
@@ -384,14 +410,14 @@ class DetectionService : Service() {
     }
 
     /** Mostra na notificação quanto a IA está demorando neste aparelho. */
-    private fun report(s: Session, millis: Long) {
+    private fun report(s: Session, millis: Long, side: Int) {
         val now = SystemClock.uptimeMillis()
         if (now - s.lastReport < 2000L) return
         s.lastReport = now
         mainHandler.post {
             if (session === s) {
                 getSystemService(NotificationManager::class.java)
-                    .notify(NOTIFICATION_ID, buildNotification("IA: $millis ms por análise"))
+                    .notify(NOTIFICATION_ID, buildNotification("IA: $millis ms por análise (entrada $side)"))
             }
         }
     }

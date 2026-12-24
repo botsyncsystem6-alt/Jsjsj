@@ -20,6 +20,21 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
         return if (u <= 0f) 0f else i / u
     }
 
+    /**
+     * As duas caixas são a mesma pessoa? Além da sobreposição comum, pega o caso
+     * "tronco dentro do corpo inteiro", que tem IoU baixo e virava caixa dupla.
+     */
+    fun samePerson(o: Box): Boolean {
+        val inter = intersection(o)
+        if (inter <= 0f) return false
+        if (iou(o) > 0.5f) return true
+        // Uma quase toda dentro da outra, no mesmo eixo e com a cabeça (ou os pés) no mesmo lugar.
+        if (inter < 0.75f * minOf(area, o.area)) return false
+        if (kotlin.math.abs(cx - o.cx) > 0.3f * maxOf(width, o.width)) return false
+        val h = maxOf(height, o.height)
+        return kotlin.math.abs(top - o.top) < 0.15f * h || kotlin.math.abs(bottom - o.bottom) < 0.06f * h
+    }
+
     fun union(o: Box) =
         Box(minOf(left, o.left), minOf(top, o.top), maxOf(right, o.right), maxOf(bottom, o.bottom))
 

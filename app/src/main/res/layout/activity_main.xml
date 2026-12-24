@@ -5,121 +5,127 @@
     android:background="@color/background"
     android:fillViewport="true">
 
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@color/background"
-    android:padding="24dp">
+    android:padding="20dp">
 
     <TextView
         android:id="@+id/titleText"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="@string/app_name"
+        android:layout_marginTop="24dp"
+        android:fontFamily="sans-serif-black"
+        android:letterSpacing="0.06"
+        android:text="@string/app_title"
         android:textColor="@color/text_primary"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:layout_marginTop="24dp" />
-
-    <TextView
-        android:id="@+id/statusText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/status_idle"
-        android:textColor="@color/warn"
-        android:textSize="16sp"
-        android:layout_marginTop="16dp" />
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/surface"
-        android:layout_marginTop="16dp"
-        android:layout_marginBottom="16dp" />
-
-    <TextView
-        android:id="@+id/overlayPermissionText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/permission_overlay_missing"
-        android:textColor="@color/text_secondary"
-        android:textSize="14sp" />
-
-    <TextView
-        android:id="@+id/capturePermissionText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/permission_capture_missing"
-        android:textColor="@color/text_secondary"
-        android:textSize="14sp"
-        android:layout_marginTop="4dp" />
-
-    <Button
-        android:id="@+id/grantOverlayButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/btn_grant_overlay"
-        android:layout_marginTop="16dp" />
-
-    <TextView
-        android:id="@+id/accessibilityText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/accessibility_off"
-        android:textSize="14sp"
-        android:layout_marginTop="16dp" />
-
-    <Button
-        android:id="@+id/accessibilityButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/btn_accessibility" />
+        android:textSize="30sp" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="@string/performance_label"
-        android:textColor="@color/text_secondary"
-        android:textSize="14sp"
-        android:layout_marginTop="24dp" />
+        android:text="@string/app_subtitle"
+        android:textColor="@color/accent"
+        android:textSize="13sp" />
 
-    <Spinner
-        android:id="@+id/performanceSpinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp" />
+    <LinearLayout style="@style/Card">
+
+        <TextView
+            style="@style/SectionLabel"
+            android:text="@string/section_status" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/status_idle"
+            android:textColor="@color/warn"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/capturePermissionText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/permission_capture_missing"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/Card">
+
+        <TextView
+            style="@style/SectionLabel"
+            android:text="@string/section_permissions" />
+
+        <TextView
+            android:id="@+id/accessibilityText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/accessibility_off"
+            android:textSize="14sp" />
+
+        <android.widget.Button
+            android:id="@+id/accessibilityButton"
+            style="@style/SmallButton"
+            android:text="@string/btn_accessibility" />
+
+        <TextView
+            android:id="@+id/overlayPermissionText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/permission_overlay_missing"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <android.widget.Button
+            android:id="@+id/grantOverlayButton"
+            style="@style/SmallButton"
+            android:text="@string/btn_grant_overlay" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/Card">
+
+        <TextView
+            style="@style/SectionLabel"
+            android:text="@string/performance_label" />
+
+        <Spinner
+            android:id="@+id/performanceSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginTop="32dp">
+        android:layout_marginTop="24dp"
+        android:orientation="horizontal">
 
-        <Button
+        <android.widget.Button
             android:id="@+id/playButton"
-            android:layout_width="0dp"
-            android:layout_height="64dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/accent"
+            style="@style/BigButton"
+            android:background="@drawable/bg_play"
             android:text="@string/btn_play"
-            android:textStyle="bold" />
+            android:textColor="@color/button_play_text" />
 
         <View
             android:layout_width="12dp"
             android:layout_height="1dp" />
 
-        <Button
+        <android.widget.Button
             android:id="@+id/stopButton"
-            android:layout_width="0dp"
-            android:layout_height="64dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/danger"
+            style="@style/BigButton"
+            android:background="@drawable/bg_stop"
+            android:enabled="false"
             android:text="@string/btn_stop"
-            android:textStyle="bold"
-            android:enabled="false" />
-
+            android:textColor="@color/button_stop_text" />
     </LinearLayout>
 
 </LinearLayout>

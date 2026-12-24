@@ -6,7 +6,8 @@ import kotlin.math.roundToInt
 
 /** Tamanho da entrada e decodificação da saída do YOLOX. */
 object Yolox {
-    const val MIN_SCORE = 0.25f
+    /** Baixo de propósito: notas fracas só servem para manter quem já está marcado. */
+    const val MIN_SCORE = 0.2f
     private const val VALUES = 85
     private val STRIDES = intArrayOf(8, 16, 32)
 
@@ -54,7 +55,13 @@ object Yolox {
     fun nms(all: List<Detection>): List<Detection> {
         val kept = ArrayList<Detection>()
         for (d in all.sortedByDescending { it.score }) {
-            if (kept.none { it.box.iou(d.box) > 0.5f }) kept.add(d)
+            val i = kept.indexOfFirst { it.box.samePerson(d.box) }
+            if (i < 0) {
+                kept.add(d)
+            } else if (d.box.area > kept[i].box.area * 1.3f && d.score > kept[i].score * 0.6f) {
+                // Ficou só o pedaço? Troca pela caixa do corpo inteiro.
+                kept[i] = Detection(d.box, kept[i].score)
+            }
         }
         return kept
     }

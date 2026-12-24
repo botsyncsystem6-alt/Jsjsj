@@ -18,6 +18,7 @@ object Motion {
     data class Shift(val dx: Float, val dy: Float, val ok: Boolean)
 
     private const val MAX_ERROR = 30f
+    private const val MAX_DIFF = 80
 
     /** Movimento da tela inteira (rolagem, câmera girando). */
     fun global(prev: GrayFrame, cur: GrayFrame): Shift {
@@ -79,7 +80,8 @@ object Motion {
         fun error(dx: Int, dy: Int): Float {
             var sum = 0
             for (i in reference.indices) {
-                sum += abs(cur.at(points[i * 2] + dx, points[i * 2 + 1] + dy) - reference[i])
+                // Com teto: um risco parado por cima (as linhas do overlay) pesa pouco.
+                sum += minOf(abs(cur.at(points[i * 2] + dx, points[i * 2 + 1] + dy) - reference[i]), MAX_DIFF)
             }
             return sum.toFloat() / reference.size
         }
