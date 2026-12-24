@@ -1,0 +1,13 @@
+*.iml
+.gradle/
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# Modelo de IA baixado em tempo de build pelo workflow (não versionado)
+app/src/main/assets/detect.tflite
+app/src/main/assets/labelmap.txt

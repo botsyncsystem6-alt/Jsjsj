@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vision Overlay</string>
+
+    <string name="status_idle">Detecção parada</string>
+    <string name="status_running">Detecção ativa</string>
+
+    <string name="permission_overlay_ok">Permissão de overlay: concedida</string>
+    <string name="permission_overlay_missing">Permissão de overlay: necessária</string>
+
+    <string name="permission_capture_ok">Permissão de captura: concedida</string>
+    <string name="permission_capture_missing">Permissão de captura: ainda não solicitada</string>
+
+    <string name="btn_play">PLAY</string>
+    <string name="btn_stop">STOP</string>
+    <string name="btn_grant_overlay">Conceder permissão de overlay</string>
+
+    <string name="performance_label">Desempenho</string>
+    <string name="performance_battery">Economia de bateria</string>
+    <string name="performance_balanced">Balanceado</string>
+    <string name="performance_high">Alta responsividade</string>
+
+    <string name="notification_channel_name">Detecção em execução</string>
+    <string name="notification_title">Vision Overlay ativo</string>
+    <string name="notification_text">Capturando e analisando a tela localmente.</string>
+
+    <string name="model_missing_error">
+        Modelo de IA não encontrado em assets/detect.tflite. Este APK precisa ser gerado
+        pelo workflow do GitHub Actions, que baixa o modelo oficial do TensorFlow antes da
+        compilação. Veja o README do projeto.
+    </string>
+</resources>
