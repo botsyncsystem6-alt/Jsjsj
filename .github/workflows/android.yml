@@ -25,32 +25,41 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      # Este projeto não versiona pesos de modelo de IA no repositório.
-      # O modelo oficial (SSD MobileNet V1 quantizado, treinado no dataset
-      # público COCO, disponibilizado pelo próprio Google/TensorFlow) é
-      # baixado aqui, em tempo de build, e colocado em app/src/main/assets.
-      # Se esta URL for descontinuada, atualize-a para a fonte oficial
-      # vigente (ver README, seção "Modelo de IA").
-      - name: Baixar modelo de IA (TensorFlow Lite / COCO)
+      # Modelo YOLOX-Tiny (Apache 2.0), baixado do release oficial no build.
+      - name: Baixar modelo de IA
         run: |
           set -e
           mkdir -p app/src/main/assets
-          curl -L --fail -o model.zip \
-            "https://storage.googleapis.com/download.tensorflow.org/models/tflite/coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip"
-          unzip -o model.zip -d model_extracted
-          cp model_extracted/detect.tflite app/src/main/assets/detect.tflite
-          cp model_extracted/labelmap.txt app/src/main/assets/labelmap.txt
-          ls -la app/src/main/assets
+          curl -L --fail -o app/src/main/assets/yolox_tiny.onnx \
+            https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
+          echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  app/src/main/assets/yolox_tiny.onnx" | sha256sum -c
 
-      - name: Conceder permissão de execução (se houver wrapper)
-        run: chmod +x ./gradlew || true
+      # Mesma assinatura entre builds, para instalar por cima da versão anterior.
+      - name: Guardar chave de debug
+        id: keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Criar chave de debug
+        if: steps.keystore.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
+            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Compilar APK de debug
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Renomear APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk VisionOverlay.apk
+
+      # O download sempre sai como VisionOverlay.zip
       - name: Publicar APK como artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vision-overlay-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: VisionOverlay
+          path: VisionOverlay.apk
           if-no-files-found: error

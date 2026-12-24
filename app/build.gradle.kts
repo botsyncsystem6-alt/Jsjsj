@@ -11,8 +11,11 @@ android {
         applicationId = "com.visionoverlay"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "1.1"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -41,9 +44,9 @@ android {
         viewBinding = true
     }
 
-    // O modelo .tflite já vem comprimido; evita que o AAPT tente recomprimi-lo.
+    // O modelo quase não comprime; evita que o AAPT tente.
     androidResources {
-        noCompress += "tflite"
+        noCompress += "onnx"
     }
 
     packaging {
@@ -64,5 +67,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Inferência local, sem rede, sem dependências de nuvem.
-    implementation("org.tensorflow:tensorflow-lite:2.14.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }

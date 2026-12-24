@@ -2,8 +2,10 @@ package com.visionoverlay
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -21,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.visionoverlay.detector.DetectionService
 import com.visionoverlay.detector.DetectionState
+import com.visionoverlay.detector.OverlayAccessibilityService
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -31,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playButton: Button
     private lateinit var stopButton: Button
     private lateinit var grantOverlayButton: Button
+    private lateinit var accessibilityText: TextView
+    private lateinit var accessibilityButton: Button
     private lateinit var performanceSpinner: Spinner
 
     private var captureAuthorized = false
@@ -67,6 +72,11 @@ class MainActivity : AppCompatActivity() {
         stopButton = findViewById(R.id.stopButton)
         grantOverlayButton = findViewById(R.id.grantOverlayButton)
         performanceSpinner = findViewById(R.id.performanceSpinner)
+        accessibilityText = findViewById(R.id.accessibilityText)
+        accessibilityButton = findViewById(R.id.accessibilityButton)
+        accessibilityButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
 
         setupPerformanceSpinner()
         requestNotificationPermissionIfNeeded()
@@ -133,6 +143,14 @@ class MainActivity : AppCompatActivity() {
         )
         grantOverlayButton.isEnabled = !overlayGranted
 
+        val accessible = isAccessibilityEnabled()
+        accessibilityText.text = getString(
+            if (accessible) R.string.accessibility_on else R.string.accessibility_off
+        )
+        accessibilityText.setTextColor(
+            ContextCompat.getColor(this, if (accessible) R.color.ok else R.color.warn)
+        )
+
         capturePermissionText.text = if (captureAuthorized) {
             getString(R.string.permission_capture_ok)
         } else {
@@ -141,6 +159,14 @@ class MainActivity : AppCompatActivity() {
         capturePermissionText.setTextColor(
             ContextCompat.getColor(this, if (captureAuthorized) R.color.ok else R.color.warn)
         )
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val mine = ComponentName(this, OverlayAccessibilityService::class.java)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == mine }
     }
 
     private fun requestOverlayPermission() {
@@ -158,12 +184,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onPlayClicked() {
-        if (!Settings.canDrawOverlays(this)) {
+        // Com a acessibilidade ligada, a permissão de overlay não é necessária.
+        if (OverlayAccessibilityService.instance == null && !Settings.canDrawOverlays(this)) {
             requestOverlayPermission()
             return
         }
         // Dispara o diálogo oficial do sistema para autorizar a captura de tela.
-        screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+        // Android 14+: captura sempre a tela inteira, senão as caixas saem deslocadas.
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mediaProjectionManager.createScreenCaptureIntent(
+                MediaProjectionConfig.createConfigForDefaultDisplay()
+            )
+        } else {
+            mediaProjectionManager.createScreenCaptureIntent()
+        }
+        screenCaptureLauncher.launch(intent)
     }
 
     private fun onStopClicked() {

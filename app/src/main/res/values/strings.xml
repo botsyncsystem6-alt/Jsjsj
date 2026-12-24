@@ -29,4 +29,9 @@
         pelo workflow do GitHub Actions, que baixa o modelo oficial do TensorFlow antes da
         compilação. Veja o README do projeto.
     </string>
+
+    <string name="accessibility_on">Acessibilidade: ativada</string>
+    <string name="accessibility_off">Acessibilidade: desativada</string>
+    <string name="btn_accessibility">Ativar acessibilidade</string>
+    <string name="accessibility_description">Usado somente para desenhar as caixas por cima dos outros apps. Não lê o conteúdo da tela e não faz toques.</string>
 </resources>
