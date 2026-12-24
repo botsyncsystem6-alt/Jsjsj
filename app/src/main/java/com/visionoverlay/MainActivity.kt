@@ -91,6 +91,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionLabels()
+        DiaryCard.show(this, DetectionState.isRunning.value)
     }
 
     private fun setupPerformanceSpinner() {
@@ -104,8 +105,8 @@ class MainActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             options
         )
-        // Índice 1 = balanceado, consistente com DetectionService.PERFORMANCE_BALANCED.
-        performanceSpinner.setSelection(1)
+        // Índice 0 = rápido, o que funciona em qualquer aparelho.
+        performanceSpinner.setSelection(0)
     }
 
     private fun observeRunningState() {
@@ -124,7 +125,9 @@ class MainActivity : AppCompatActivity() {
                         )
                     )
                     playButton.isEnabled = !running
+                    playButton.text = getString(if (running) R.string.btn_running else R.string.btn_play)
                     stopButton.isEnabled = running
+                    DiaryCard.show(this@MainActivity, running)
                 }
             }
         }

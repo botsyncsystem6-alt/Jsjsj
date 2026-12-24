@@ -49,6 +49,8 @@ class DetectionService : Service() {
         val detectThread = HandlerThread("DetectionThread").apply { start() }
         val detectHandler = Handler(detectThread.looper)
         @Volatile var detector: PersonDetector? = null
+        /** Já caiu para o modo rápido. */
+        var safe = false
 
         // Os campos abaixo pertencem à thread de movimento.
         var reader: ImageReader? = null
@@ -66,8 +68,7 @@ class DetectionService : Service() {
         var workGray: GrayFrame? = null
         /** Onde as caixas estavam no frame que está na IA. */
         var workBoxes: Map<Int, Box> = emptyMap()
-        var workSide = 0
-        var plan = ScanPlan(416, 640, 3)
+        var analyses = 0
         /** Soma do movimento da tela, para levar ao presente o que a IA achou. */
         var panX = 0f
         var panY = 0f
@@ -99,7 +100,7 @@ class DetectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
-            ACTION_STOP -> handleStop()
+            ACTION_STOP -> handleStop("botão STOP")
         }
         return START_NOT_STICKY
     }
@@ -112,6 +113,7 @@ class DetectionService : Service() {
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Int.MIN_VALUE)
         val resultData = intent.getParcelableExtraCompat(EXTRA_RESULT_DATA)
         performanceMode = intent.getIntExtra(EXTRA_PERFORMANCE_MODE, PERFORMANCE_BALANCED)
+        val unsafeMode = Diary.started(this, performanceMode) && performanceMode != PERFORMANCE_BATTERY_SAVER
 
         if (resultCode == Int.MIN_VALUE || resultData == null) {
             fail("Permissão de captura ausente.")
@@ -131,17 +133,12 @@ class DetectionService : Service() {
         }
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                // O usuário revogou a captura pelo painel do sistema.
-                handleStop()
+                // Bloqueio de tela, "parar de compartilhar" ou outro app gravando.
+                handleStop("o Android encerrou a captura de tela")
             }
         }, mainHandler)
 
         val s = Session(projection)
-        s.plan = when (performanceMode) {
-            PERFORMANCE_HIGH -> ScanPlan(512, 640, 2)
-            PERFORMANCE_BATTERY_SAVER -> ScanPlan(352, 512, 4)
-            else -> ScanPlan(416, 640, 3)
-        }
         session = s
         addOverlay()
         startCapture(s)
@@ -150,35 +147,81 @@ class DetectionService : Service() {
 
         s.detectHandler.post {
             try {
-                val model = if (performanceMode == PERFORMANCE_HIGH) {
-                    PersonDetector.PRECISE_MODEL
-                } else {
-                    PersonDetector.FAST_MODEL
-                }
-                val detector = PersonDetector(this, model)
-                val metrics = realMetrics()
-                val (w, h) = captureSize(metrics.widthPixels, metrics.heightPixels)
-                detector.warmUp(w, h, s.plan.fast, s.plan.full)
-                s.detector = detector
+                Diary.step(this, Diary.LOADING)
+                s.detector = loadDetector(unsafeMode)
+                Diary.step(this, "modelo carregado, esperando imagem da tela")
                 s.motionHandler.post {
                     s.ready = true
-                    dispatch(s)
+                    guarded(s) { dispatch(s) }
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "Falha ao carregar o modelo", e)
+                Diary.error(this, "Carregar modelo", e)
                 mainHandler.post { fail("Falha ao carregar o modelo de IA.") }
             }
         }
         DetectionState.setRunning(true)
     }
 
+    /** O modo escolhido, ou o rápido se o escolhido não funcionar neste aparelho. */
+    private fun loadDetector(unsafeMode: Boolean): PersonDetector {
+        val (model, size) = when (performanceMode) {
+            PERFORMANCE_HIGH -> PersonDetector.PRECISE_MODEL to 640
+            PERFORMANCE_BALANCED -> PersonDetector.PRECISE_MODEL to 416
+            else -> return safeDetector()
+        }
+        if (unsafeMode) {
+            warnSafeMode()
+            return safeDetector()
+        }
+        var detector: PersonDetector? = null
+        return try {
+            detector = PersonDetector(this, model, size)
+            // Uma análise de teste, no formato da tela, antes de confiar no modo.
+            val metrics = realMetrics()
+            val (w, h) = captureSize(metrics.widthPixels, metrics.heightPixels)
+            val blank = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            detector.detect(blank, w, h)
+            blank.recycle()
+            detector
+        } catch (e: Throwable) {
+            Log.e(TAG, "Modo falhou", e)
+            Diary.error(this, "Modo $model $size", e)
+            detector?.close()
+            warnSafeMode()
+            safeDetector()
+        }
+    }
+
+    private fun safeDetector() = PersonDetector(this, PersonDetector.FAST_MODEL, 512)
+
+    private fun warnSafeMode() = mainHandler.post {
+        Toast.makeText(this, R.string.safe_mode, Toast.LENGTH_LONG).show()
+    }
+
+    /** Chamado na thread da IA quando uma análise falha: troca para o modo rápido. */
+    private fun useSafeDetector(s: Session, failed: PersonDetector) {
+        if (s.detector !== failed || performanceMode == PERFORMANCE_BATTERY_SAVER || s.safe) return
+        try {
+            s.detector = safeDetector()
+            s.safe = true
+            failed.close()
+            warnSafeMode()
+        } catch (e: Throwable) {
+            Diary.error(this, "Modo rápido", e)
+        }
+    }
+
     private fun fail(message: String) {
         Log.e(TAG, message)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        handleStop()
+        Diary.stopped(this, message)
+        handleStop(message)
     }
 
-    private fun handleStop() {
+    private fun handleStop(reason: String) {
+        // Antes de avisar a tela, que já lê o motivo.
+        if (session != null) Diary.stopped(this, reason)
         DetectionState.setRunning(false)
         val s = session
         session = null
@@ -219,6 +262,7 @@ class DetectionService : Service() {
                 r.acquireLatestImage()?.use { onFrame(s, it) }
             } catch (e: Exception) {
                 Log.w(TAG, "Frame descartado: ${e.message}")
+                Diary.error(this, "Frame", e)
             }
         }, s.motionHandler)
         return reader
@@ -266,7 +310,6 @@ class DetectionService : Service() {
             s.fresh = false
             s.gray = null
             s.tracker.reset()
-            s.plan.reset()
             mainHandler.post { overlayView?.clear() }
         }
     }
@@ -338,10 +381,7 @@ class DetectionService : Service() {
     private fun dispatch(s: Session) {
         val detector = s.detector
         if (!s.running || !s.ready || s.busy || detector == null) return
-        val newFrame = s.fresh
-        if (!newFrame && (s.work == null || s.workGray == null)) return
-        val side = s.plan.next(newFrame, s.tracker.needsAnotherPass()) ?: return
-        if (newFrame) {
+        if (s.fresh) {
             val free = s.work
             s.work = s.latest
             s.latest = free
@@ -349,32 +389,50 @@ class DetectionService : Service() {
             s.workGray = s.gray
             s.workPanX = s.panX
             s.workPanY = s.panY
+        } else if (!s.tracker.needsAnotherPass()) {
+            return
         }
         // Mesmo instante do frame analisado (sem frame novo, nada se mexeu desde então).
         s.workBoxes = s.tracker.snapshot()
-        s.workSide = side
         val bitmap = s.work ?: return
         val gray = s.workGray ?: return
         val width = s.frameWidth
         val height = s.frameHeight
         s.busy = true
+        if (s.analyses == 0) Diary.step(this, Diary.FIRST)
         s.detectHandler.post {
             val started = SystemClock.uptimeMillis()
             val found = try {
-                if (s.running) detector.detect(bitmap, width, height, side) else null
-            } catch (e: Exception) {
+                if (s.running) detector.detect(bitmap, width, height) else null
+            } catch (e: Throwable) {
                 Log.e(TAG, "Erro na análise", e)
+                Diary.error(this, "Análise", e)
+                useSafeDetector(s, detector)
                 null
             }
             val took = SystemClock.uptimeMillis() - started
             s.motionHandler.post {
                 s.busy = false
-                if (found != null) {
-                    onDetections(s, found, gray)
-                    report(s, took, side)
-                    dispatch(s)
+                if (found != null && s.running) {
+                    guarded(s) {
+                        if (s.analyses++ == 0) Diary.step(this, "analisando")
+                        onDetections(s, found, gray)
+                        report(s, took, found)
+                        dispatch(s)
+                    }
                 }
             }
+        }
+    }
+
+    /** Um erro aqui não pode derrubar o app: anota e recomeça o rastreio. */
+    private fun guarded(s: Session, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro no rastreio", e)
+            Diary.error(this, "Rastreio", e)
+            s.tracker.reset()
         }
     }
 
@@ -394,8 +452,7 @@ class DetectionService : Service() {
                     val use = if (m.ok) m else pan
                     box.shifted(use.dx / now.width, use.dy / now.height)
                 }
-            },
-            detectable = { s.plan.detectable(it, s.workSide, s.frameWidth, s.frameHeight) }
+            }
         )
         publish(s)
     }
@@ -405,19 +462,30 @@ class DetectionService : Service() {
         val width = s.screenWidth
         val height = s.screenHeight
         mainHandler.post {
-            if (session === s) overlayView?.render(tracks, width, height)
+            if (session !== s) return@post
+            try {
+                overlayView?.render(tracks, width, height)
+            } catch (e: Exception) {
+                Diary.error(this, "Overlay", e)
+            }
         }
     }
 
-    /** Mostra na notificação quanto a IA está demorando neste aparelho. */
-    private fun report(s: Session, millis: Long, side: Int) {
+    /**
+     * Mostra na notificação o tempo da IA e o que ela achou. Serve para saber se o
+     * problema é a análise não rodar, não achar ninguém ou o desenho não aparecer.
+     */
+    private fun report(s: Session, millis: Long, found: List<Detection>) {
+        val best = ((found.maxOfOrNull { it.score } ?: 0f) * 100).toInt()
+        val summary = "IA $millis ms · ${s.tracker.visible.size} marcadas · maior nota $best%"
+        Diary.stats(this, "Análises: ${s.analyses} · $summary")
         val now = SystemClock.uptimeMillis()
         if (now - s.lastReport < 2000L) return
         s.lastReport = now
         mainHandler.post {
             if (session === s) {
                 getSystemService(NotificationManager::class.java)
-                    .notify(NOTIFICATION_ID, buildNotification("IA: $millis ms por análise (entrada $side)"))
+                    .notify(NOTIFICATION_ID, buildNotification(summary))
             }
         }
     }
@@ -518,8 +586,13 @@ class DetectionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Diary.note(this, "O app foi removido dos recentes.")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        if (session != null) handleStop()
+        if (session != null) handleStop("o Android encerrou o serviço")
         super.onDestroy()
     }
 

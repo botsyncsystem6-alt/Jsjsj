@@ -4,6 +4,10 @@
     <string name="app_title">VISION OVERLAY</string>
     <string name="app_subtitle">Detecção de pessoas no próprio aparelho</string>
     <string name="section_status">STATUS</string>
+    <string name="section_diary">ÚLTIMA VEZ QUE PAROU</string>
+    <string name="btn_diary_copy">Copiar relatório</string>
+    <string name="btn_app_settings">Abrir configurações do app (bateria)</string>
+    <string name="diary_copied">Relatório copiado</string>
     <string name="section_permissions">PERMISSÕES</string>
 
     <string name="status_idle">Detecção parada</string>
@@ -16,13 +20,15 @@
     <string name="permission_capture_missing">Permissão de captura: ainda não solicitada</string>
 
     <string name="btn_play">PLAY</string>
+    <string name="btn_running">LIGADO</string>
+    <string name="safe_mode">Este modo não funcionou aqui: usando o Rápido.</string>
     <string name="btn_stop">STOP</string>
     <string name="btn_grant_overlay">Conceder permissão de overlay</string>
 
     <string name="performance_label">DESEMPENHO</string>
-    <string name="performance_battery">Mais rápido</string>
-    <string name="performance_balanced">Equilibrado (recomendado)</string>
-    <string name="performance_high">Mais preciso (mais lento)</string>
+    <string name="performance_battery">Rápido</string>
+    <string name="performance_balanced">Equilibrado (detecta mais)</string>
+    <string name="performance_high">Máximo (vê mais longe, mais lento)</string>
 
     <string name="notification_channel_name">Detecção em execução</string>
     <string name="notification_title">Vision Overlay ativo</string>

@@ -6,8 +6,7 @@ import kotlin.math.roundToInt
 
 /** Tamanho da entrada e decodificação da saída do YOLOX. */
 object Yolox {
-    /** Baixo de propósito: notas fracas só servem para manter quem já está marcado. */
-    const val MIN_SCORE = 0.2f
+    const val MIN_SCORE = 0.25f
     private const val VALUES = 85
     private val STRIDES = intArrayOf(8, 16, 32)
 

@@ -28,6 +28,8 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
         val inter = intersection(o)
         if (inter <= 0f) return false
         if (iou(o) > 0.5f) return true
+        // Quase toda dentro da outra e de tamanho parecido: é repetida.
+        if (inter > 0.85f * minOf(area, o.area) && minOf(area, o.area) > 0.5f * maxOf(area, o.area)) return true
         // Uma quase toda dentro da outra, no mesmo eixo e com a cabeça (ou os pés) no mesmo lugar.
         if (inter < 0.75f * minOf(area, o.area)) return false
         if (kotlin.math.abs(cx - o.cx) > 0.3f * maxOf(width, o.width)) return false

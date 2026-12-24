@@ -21,6 +21,8 @@ class Tracker {
         val misses: Int = 0,
         /** O conteúdo da caixa mudou de repente (corte de cena, pessoa sumiu). */
         val suspect: Boolean = false,
+        /** Frames seguidos em que o rastreio perdeu a pessoa. */
+        val lost: Int = 0,
         /** Movimento próprio por frame (fração da tela), sem contar a câmera. */
         val vx: Float = 0f,
         val vy: Float = 0f
@@ -29,7 +31,14 @@ class Tracker {
     private var tracks = ArrayList<Track>()
     private var nextId = 0
 
-    val visible: List<Track> get() = tracks.filter { it.confirmed }
+    /**
+     * Só desenha quem a IA acabou de ver. Caixa "no embalo" aparecia como caixa
+     * repetida ou vinda do nada; só quem já é firme aguenta uma falha.
+     */
+    val visible: List<Track>
+        get() = tracks.filter {
+            it.confirmed && it.lost < 4 && (it.misses == 0 || (it.misses == 1 && it.hits >= 3 && !it.suspect))
+        }
 
     /** Onde cada um está agora. Guardar junto do frame que vai para a IA. */
     fun snapshot(): Map<Int, Box> = tracks.associate { it.id to it.box }
@@ -45,7 +54,7 @@ class Tracker {
             if (box.cx !in 0f..1f || box.cy !in 0f..1f) continue
             val vx = if (m.ok) 0.5f * t.vx + 0.5f * (m.dx - screen.dx) / cur.width else 0.7f * t.vx
             val vy = if (m.ok) 0.5f * t.vy + 0.5f * (m.dy - screen.dy) / cur.height else 0.7f * t.vy
-            next.add(t.copy(box = box, suspect = t.suspect || !m.ok, vx = vx, vy = vy))
+            next.add(t.copy(box = box, suspect = t.suspect || !m.ok, lost = if (m.ok) 0 else t.lost + 1, vx = vx, vy = vy))
         }
         tracks = unique(next.sortedByDescending { it.hits })
     }
@@ -126,7 +135,7 @@ class Tracker {
                 matched.add(
                     old.copy(
                         box = old.box.lerp(target, gain), score = det.score, confirmed = true,
-                        hits = old.hits + 1, misses = 0, suspect = false
+                        hits = old.hits + 1, misses = 0, suspect = false, lost = 0
                     )
                 )
             } else if (!detectable(before[t])) {
@@ -144,6 +153,13 @@ class Tracker {
             val box = advance(det.box)
             if ((matched + coasting + fresh).any { it.box.samePerson(box) }) continue
             fresh.add(Track(nextId++, box, det.score, confirmed = det.score >= SURE_SCORE))
+        }
+        // Apareceu alguém novo do lado de uma caixa sem dono: é a mesma pessoa que andou.
+        coasting.removeAll { c ->
+            fresh.any { n ->
+                abs(c.box.cx - n.box.cx) < c.box.width * 3f && abs(c.box.cy - n.box.cy) < c.box.height * 0.5f &&
+                    n.box.height < c.box.height * 1.6f && c.box.height < n.box.height * 1.6f
+            }
         }
         // Quem a IA acabou de ver tem prioridade sobre quem só está no embalo.
         tracks = unique(matched.sortedByDescending { it.hits } + fresh + coasting)
@@ -167,6 +183,6 @@ class Tracker {
         /** Abaixo disto não cria caixa nova. */
         const val NEW_SCORE = 0.35f
         /** A partir disto a caixa aparece já na primeira análise. */
-        const val SURE_SCORE = 0.45f
+        const val SURE_SCORE = 0.55f
     }
 }

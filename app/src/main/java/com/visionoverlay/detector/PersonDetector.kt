@@ -18,7 +18,7 @@ import java.nio.FloatBuffer
  * Detector local (sem rede) com YOLOX (Apache 2.0), somente a classe "pessoa".
  * Deve ser usado por uma única thread.
  */
-class PersonDetector(context: Context, model: String) {
+class PersonDetector(context: Context, model: String, private val longSide: Int) {
 
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession = env.createSession(
@@ -37,35 +37,16 @@ class PersonDetector(context: Context, model: String) {
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
     }
 
-    /** Um conjunto por tamanho de entrada (passada rápida e completa). */
-    private val cache = HashMap<Yolox.Shape, Buffers>()
-
-    private fun buffersFor(shape: Yolox.Shape): Buffers {
-        cache[shape]?.let { return it }
-        // Girar a tela muda os tamanhos: descarta os antigos.
-        if (cache.size >= 4) release()
-        return Buffers(shape).also { cache[shape] = it }
-    }
-
-    private fun release() {
-        cache.values.forEach { it.input.recycle() }
-        cache.clear()
-    }
-
-    /** A primeira análise de cada tamanho é bem mais lenta; faz isso antes de começar. */
-    fun warmUp(width: Int, height: Int, vararg sides: Int) {
-        val blank = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        for (side in sides) detect(blank, width, height, side)
-        blank.recycle()
-    }
+    private var buffers: Buffers? = null
 
     /**
      * [width] x [height] é a área útil do bitmap (pode haver preenchimento à direita).
      * Retorna caixas normalizadas (0..1) dessa área.
      */
-    fun detect(bitmap: Bitmap, width: Int, height: Int, longSide: Int): List<Detection> {
+    fun detect(bitmap: Bitmap, width: Int, height: Int): List<Detection> {
         val shape = Yolox.shape(width, height, longSide)
-        val b = buffersFor(shape)
+        val b = buffers?.takeIf { it.shape == shape }
+            ?: Buffers(shape).also { buffers?.input?.recycle(); buffers = it }
 
         b.canvas.drawColor(Color.rgb(114, 114, 114))
         b.canvas.drawBitmap(
@@ -97,7 +78,7 @@ class PersonDetector(context: Context, model: String) {
 
     fun close() {
         session.close()
-        release()
+        buffers?.input?.recycle()
     }
 
     companion object {
